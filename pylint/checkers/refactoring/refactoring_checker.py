@@ -16,7 +16,16 @@ from typing import TYPE_CHECKING, Any, TypeAlias, cast
 
 import astroid
 from astroid import bases, nodes, objects
-from astroid.util import UninferableBase
+
+try:
+    from astroid.util import UninferableBase
+except ImportError:  # pragma: no cover
+    # Older astroid releases do not expose the class publicly; the runtime
+    # type of the ``Uninferable`` singleton is strictly equivalent for the
+    # ``isinstance`` checks performed below.
+    from astroid.util import Uninferable as _Uninferable
+
+    UninferableBase = type(_Uninferable)
 
 from pylint import checkers
 from pylint.checkers import utils
@@ -524,6 +533,12 @@ class RefactoringChecker(checkers.BaseTokenChecker):
             "Yielding directly from the iterator is faster and arguably cleaner code than yielding each element "
             "one by one in the loop.",
         ),
+        "R1738": (
+            "Use '%s' instead of calling 'readlines()' on the file object",
+            "use-file-iteration",
+            "Iterating over the file object directly is faster and uses less memory "
+            "than calling 'readlines()', which loads the whole file at once.",
+        ),
     }
     options = (
         (
@@ -774,11 +789,13 @@ class RefactoringChecker(checkers.BaseTokenChecker):
         "too-many-nested-blocks",
         "unnecessary-dict-index-lookup",
         "unnecessary-list-index-lookup",
+        "use-file-iteration",
     )
     def visit_for(self, node: nodes.For) -> None:
         self._check_nested_blocks(node)
         self._check_unnecessary_dict_index_lookup(node)
         self._check_unnecessary_list_index_lookup(node)
+        self._check_use_file_iteration(node)
 
         for name in node.target.nodes_of_class(nodes.AssignName):
             self._check_redefined_argument_from_local(name)
@@ -1834,11 +1851,13 @@ class RefactoringChecker(checkers.BaseTokenChecker):
         "unnecessary-comprehension",
         "unnecessary-dict-index-lookup",
         "unnecessary-list-index-lookup",
+        "use-file-iteration",
     )
     def visit_comprehension(self, node: nodes.Comprehension) -> None:
         self._check_unnecessary_comprehension(node)
         self._check_unnecessary_dict_index_lookup(node)
         self._check_unnecessary_list_index_lookup(node)
+        self._check_use_file_iteration(node)
 
     def _check_unnecessary_comprehension(self, node: nodes.Comprehension) -> None:
         if isinstance(node.parent, nodes.GeneratorExp) or not (
@@ -2156,6 +2175,29 @@ class RefactoringChecker(checkers.BaseTokenChecker):
             case nodes.Return(value=nodes.Const(value=None)):
                 # return None"
                 self.add_message("useless-return", node=node)
+
+    def _check_use_file_iteration(self, node: nodes.For | nodes.Comprehension) -> None:
+        """Add message when iterating over ``f.readlines()`` instead of ``f``.
+
+        This is a purely syntactic check on the iterated expression: no
+        inference is performed, which keeps it cheap and free of false
+        positives on indirect usages.
+        """
+        # ``expr`` is the astroid field holding what stands before the dot.
+        match node.iter:
+            case nodes.Call(
+                func=nodes.Attribute(attrname="readlines", expr=file_obj)
+            ) if (not node.iter.args and not node.iter.keywords):
+                pass
+            case _:
+                return
+
+        self.add_message(
+            "use-file-iteration",
+            node=node.iter,
+            args=(f"for {node.target.as_string()} in {file_obj.as_string()}",),
+            confidence=HIGH,
+        )
 
     def _check_unnecessary_dict_index_lookup(
         self, node: nodes.For | nodes.Comprehension

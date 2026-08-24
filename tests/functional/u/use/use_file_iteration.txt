@@ -1,0 +1,2 @@
+use-file-iteration:8:16:8:29:basic_for_loop:Use 'for line in f' instead of calling 'readlines()' on the file object:HIGH
+use-file-iteration:13:37:13:50:basic_comprehension:Use 'for line in f' instead of calling 'readlines()' on the file object:HIGH
